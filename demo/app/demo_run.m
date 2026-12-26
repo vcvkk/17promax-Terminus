@@ -164,7 +164,8 @@ void RemoteCallRun(void (^phase)(DemoPhase))
             info.kernelSlide, info.kernelBase]);
 
         BOOL x1RemoteCall = target == RCDemoTargetDuo24A94425 ||
-            target == RCDemoTargetX1Phone24A446;
+            target == RCDemoTargetX1Phone24A446 ||
+            target == RCDemoTargetX1Phone24A5390f;
         DemoLog([NSString stringWithFormat:@"RemoteCall path=%@",
             x1RemoteCall ? @"duo-worker" : @"legacy"]);
         BOOL passed = x1RemoteCall ? RunDuo(report) :

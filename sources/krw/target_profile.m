@@ -354,14 +354,15 @@ static const KRWTargetProfile kProfiles[] = {
         .zeroMapCount = 1,
     },
     {
-        // iPhone 17 Pro (iPhone18,1) on 27.0.1.  The address fields below
-        // are derived from the exact 24A446 fileset kernelcache. Runtime
-        // validation on stock hardware confirmed KASLR, composed
-        // zero+UMAX writes, selected BootKC reads through host_statistics64,
-        // acknowledged bulk I/O, and exact restoration.
-        .identifier = "iphone18,1-24A446-kaslr",
-        .machine = "iPhone18,1",
-        .build = "24A446",
+        // iPhone 17 Pro Max (iPhone18,2) on 27.0 beta 4.  The kernelcache is
+        // byte-identical across iPhone18,1 and iPhone18,2 for this build
+        // (sha256 b2bbb326...); every address below is derived from the exact
+        // 24A5390f fileset.  The ANE stack is the same A19 Pro H18 geometry
+        // as 24A446, but its build-specific offsets sit 0x10 lower: the
+        // post-object link is +0x2700 and the bind vector is +0x150.
+        .identifier = "iphone18,2-24A5390f-kaslr",
+        .machine = "iPhone18,2",
+        .build = "24A5390f",
         .capabilities = KRWCapabilityBootKCRead |
             KRWCapabilityBootKCWrite |
             KRWCapabilityUnalignedBufferIO |
@@ -374,29 +375,28 @@ static const KRWTargetProfile kProfiles[] = {
             KRWCapabilityNeighborPreserving |
             KRWCapabilityPersistentLifecycle,
         .staticKernelBase = 0xfffffe000700c000ULL,
-        .imageSize = 0x49b8000ULL,
-        .traceRingBase = 0xfffffe000b980ee0ULL,
-        .traceRingCounter = 0xfffffe000b998ee0ULL,
-        // The final 0x3000-byte trace-ring window ends at traceRingCounter and
-        // matches the writable scratch placement used by other profiles.
-        .scratchBase = 0xfffffe000b995ee0ULL,
+        .imageSize = 0x498c000ULL,
+        .traceRingBase = 0xfffffe000b953f60ULL,
+        .traceRingCounter = 0xfffffe000b96bf60ULL,
+        // The final 0x3000-byte trace-ring window ends at traceRingCounter.
+        .scratchBase = 0xfffffe000b968f60ULL,
         .scratchSize = 0x3000ULL,
-        .textExecBase = 0xfffffe000ab44000ULL,
+        .textExecBase = 0xfffffe000ab00000ULL,
         .textExecProbeSize = 0x100000ULL,
-        .hostVMInfo64ControlBase = 0xfffffe000b714128ULL,
-        .hostVMInfo64DataBase = 0xfffffe000b815030ULL,
+        .hostVMInfo64ControlBase = 0xfffffe000b6e8168ULL,
+        .hostVMInfo64DataBase = 0xfffffe000b7e9030ULL,
         .hostVMInfo64Size = 0x1a0,
-        .bulkReadControlBase = 0xfffffe000b714218ULL,
-        .bulkReadDataBase = 0xfffffe000b8152ccULL,
+        .bulkReadControlBase = 0xfffffe000b6e8258ULL,
+        .bulkReadDataBase = 0xfffffe000b7e92ccULL,
         .bulkReadFlavor = 3,
         .bulkReadCount = 4,
-        .bulkReadAckControlBase = 0xfffffe000b714150ULL,
-        .bulkReadAckDataBase = 0xfffffe000b8151d0ULL,
+        .bulkReadAckControlBase = 0xfffffe000b6e8190ULL,
+        .bulkReadAckDataBase = 0xfffffe000b7e91d0ULL,
         .bulkReadAckFlavor = 5,
         .bulkReadAckCount = 12,
-        // Exact-build H16 stack geometry: saved x26 supplies the read result,
-        // saved x24 supplies UMAX, and saved x29 supplies the zero store.
-        .readPostObjectLinkOffset = 0x2710,
+        // Same saved x26/x24/x29 H18 stack geometry as 24A446; only the
+        // procedure-local data offsets moved down by 0x10.
+        .readPostObjectLinkOffset = 0x2700,
         .readSinkLowPlane = 237,
         .readSinkHighPlane = 238,
         .hwxCPUSubtype = 10,
@@ -410,7 +410,7 @@ static const KRWTargetProfile kProfiles[] = {
             "e42142a4703dc6f575eda8ce3b3044a77a4b35b51b22a731455c3585d188e280",
         .writeLowPlane = 93,
         .writeHighPlane = 94,
-        .exactBindVectorOffset = 0x160,
+        .exactBindVectorOffset = 0x150,
         .exactWriteTemplate = "write_exact6_template",
         .exactWriteTemplateSize = 81920,
         .exactWriteTemplateSHA256 =
