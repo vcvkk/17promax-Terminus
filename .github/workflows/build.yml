@@ -1,0 +1,72 @@
+name: Build Demo
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Static audits
+        run: |
+          python3 tests/audit_static.py
+          python3 demo/tests/audit_static.py
+
+      - name: Select newest Xcode
+        run: |
+          set -euo pipefail
+          XCODE=$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)
+          echo "Using $XCODE"
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+          xcodebuild -showsdks
+
+      - name: Build unsigned Demo
+        run: |
+          set -euo pipefail
+          SDK_VERSION=$(
+            xcodebuild -showsdks |
+              sed -n 's/.*-sdk iphoneos\([0-9][0-9.]*\).*/\1/p' |
+              sort -V |
+              tail -n 1
+          )
+          echo "Latest iOS SDK: ${SDK_VERSION:-none}"
+          args=()
+          if [ -n "$SDK_VERSION" ]; then
+            args+=(-sdk "iphoneos${SDK_VERSION}")
+            if [ "$(printf '%s\n' "$SDK_VERSION" "27.0" | sort -V | head -n 1)" != "27.0" ]; then
+              echo "SDK is older than deployment target 27.0; building with SDK deployment target"
+              args+=("IPHONEOS_DEPLOYMENT_TARGET=${SDK_VERSION}")
+            fi
+          else
+            args+=(-sdk iphoneos)
+          fi
+          xcodebuild \
+            -project demo/Demo.xcodeproj \
+            -target Demo \
+            -configuration Release \
+            "${args[@]}" \
+            CODE_SIGNING_ALLOWED=NO \
+            CONFIGURATION_BUILD_DIR="$PWD/build" \
+            build
+
+      - name: Package unsigned Demo
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          ditto -c -k --sequesterRsrc --keepParent build/Demo.app dist/Demo-unsigned.zip
+          shasum -a 256 dist/Demo-unsigned.zip > dist/Demo-unsigned.zip.sha256
+          cat dist/Demo-unsigned.zip.sha256
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Demo-unsigned
+          path: |
+            dist/Demo-unsigned.zip
+            dist/Demo-unsigned.zip.sha256
