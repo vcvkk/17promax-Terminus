@@ -840,6 +840,10 @@ static BOOL RelayBytesEqual(NSData *left, NSData *right,
     uint64_t _bulkReadAckOriginalData;
     uint64_t _bulkReadAckCurrentData;
     BOOL _bulkReadAckPointerUncertain;
+    // Set when the acknowledgement cache pointer field could not be
+    // verified. Any later copy through that record could fault the kernel,
+    // so teardown must skip it instead of blindly re-reading the cache.
+    BOOL _bulkReadAckPointerKnownBad;
     BOOL _bulkReadAckReady;
     NSUInteger _bulkReadWindowCount;
     NSUInteger _bulkReadPointerPollCount;
@@ -4007,6 +4011,43 @@ static void KSLideLogToContext(void *opaque, const char *message) {
             @"bulk primary-cache prime failed kr=0x%x count=%u",
             hostReturn, hostCount] code:84 error:error];
     }
+    // An interrupted session can leave the acknowledgement record pointing at
+    // NULL. The prime below copies straight through that pointer, so repair it
+    // first with a non-destructive max store: a rejected store leaves the
+    // field unchanged instead of zeroing it again.
+    if (_bulkReadAckPointerKnownBad) {
+        uint64_t ackField = 0;
+        NSError *ackFieldError = nil;
+        if ([self read64AtAddress:ackControl + 0x18 value:&ackField
+                            error:&ackFieldError] &&
+            ackField != ackOriginalData) {
+            NSError *repairError = nil;
+            BOOL repaired = [self write64MaxAtAddress:ackControl + 0x18
+                                               value:ackOriginalData
+                                               error:&repairError];
+            uint64_t repairedField = 0;
+            NSError *repairedError = nil;
+            BOOL probed = [self read64AtAddress:ackControl + 0x18
+                                          value:&repairedField
+                                          error:&repairedError];
+            [self emit:[NSString stringWithFormat:
+                @"KBULK ACK_PRE_REPAIR field=%@ repaired=%d probe=%@ ok=%d "
+                 "error=%@",
+                Hex64(ackField), repaired, Hex64(repairedField),
+                probed && repairedField == ackOriginalData,
+                (repairError ?: repairedError).localizedDescription
+                    ?: @"none"]];
+            if (probed && repairedField == 0) {
+                return [self fail:
+                    @"acknowledgement cache pointer is still NULL"
+                             code:84 error:error];
+            }
+        } else if (ackFieldError) {
+            [self emit:[NSString stringWithFormat:
+                @"KBULK ACK_PRE_PROBE failed error=%@",
+                ackFieldError.localizedDescription ?: @"unknown"]];
+        }
+    }
     NSData *ackPrime = HostStatisticsCacheCopy(
         _profile->bulkReadAckFlavor, _profile->bulkReadAckCount,
         kHostVMInfo64PrimeCalls, &hostReturn, &hostCount);
@@ -4028,6 +4069,7 @@ static void KSLideLogToContext(void *opaque, const char *message) {
     _bulkReadAckOriginalData = ackOriginalData;
     _bulkReadAckCurrentData = ackOriginalData;
     _bulkReadAckPointerUncertain = NO;
+    _bulkReadAckPointerKnownBad = NO;
     _bulkReadAckReady = NO;
     _bulkReadWindowCount = 0;
     _bulkReadPointerPollCount = 0;
@@ -4070,9 +4112,82 @@ static void KSLideLogToContext(void *opaque, const char *message) {
                                       zeroLoadResult:&ackZeroResult
                                        maxLoadResult:&ackMaxResult
                                                error:&ackError];
-    } else {
+    } else if (_profile->zeroMapCount == 2) {
         // H18 must retain its bounded settle here: this cache cannot safely
         // observe its own temporarily zero pointer. iPad uses direct exact.
+        // The composed carrier zeroes the field first, so a carrier that
+        // silently fails to store leaves a NULL data pointer behind and the
+        // very next acknowledgement copy faults inside the kernel. Probe the
+        // field directly and, when it did not take, retry with the other
+        // write_max procedure value slots before trusting the cache.
+        NSUInteger masks[4] = { _maxWriteValueSlotMask, 1, 2, 4 };
+        NSUInteger maskCount = _profile->zeroMapCount == 2 ? 4 : 1;
+        uint64_t observedField = 0;
+        BOOL probeFailed = NO;
+        for (NSUInteger attempt = 0; attempt < maskCount; ++attempt) {
+            BOOL duplicate = NO;
+            for (NSUInteger prior = 0; prior < attempt; ++prior) {
+                if (masks[prior] == masks[attempt]) duplicate = YES;
+            }
+            if (duplicate) continue;
+            if (attempt > 0) {
+                _maxWriteValueSlotMask = masks[attempt];
+                [self emit:[NSString stringWithFormat:
+                    @"KBULK ACK_RETRY mask=%lu previous=%@",
+                    (unsigned long)masks[attempt], Hex64(observedField)]];
+            }
+            redirected = [self write64AtAddress:ackControl + 0x18
+                                          value:primaryPointerField
+                                          error:&ackError];
+            if (!redirected) break;
+            observedField = 0;
+            NSError *probeError = nil;
+            BOOL probed = [self read64AtAddress:ackControl + 0x18
+                                          value:&observedField
+                                          error:&probeError];
+            [self emit:[NSString stringWithFormat:
+                @"KBULK ACK_PROBE mask=%lu wanted=%@ observed=%@ ok=%d",
+                (unsigned long)masks[attempt], Hex64(primaryPointerField),
+                Hex64(observedField), probed &&
+                    observedField == primaryPointerField]];
+            if (!probed) {
+                probeFailed = YES;
+                ackError = probeError;
+                redirected = NO;
+                break;
+            }
+            if (observedField == primaryPointerField) break;
+            redirected = NO;
+        }
+        if (redirected) {
+            // Keep the slot mask that actually landed: the rest of this
+            // session issues the same carrier for every retarget.
+            [self emit:[NSString stringWithFormat:
+                @"KBULK ACK_MASK committed=%lu",
+                (unsigned long)_maxWriteValueSlotMask]];
+        } else {
+            _maxWriteValueSlotMask = _profile->maxWriteValueSlotMask != 0 ?
+                _profile->maxWriteValueSlotMask : 1;
+        }
+        if (!redirected && probeFailed) {
+            // No verification available: keep the historical blind copy so a
+            // working carrier is not rejected by an unrelated read failure.
+            uint64_t blindPointer = 0;
+            redirected = [self copyBulkReadAcknowledgedPointer:&blindPointer
+                                                         error:&ackError];
+        } else if (!redirected) {
+            // The write route reported success but the field never took the
+            // requested value. The acknowledgement record now points at a
+            // NULL or foreign address, so do not let the kernel copy through
+            // it: fail here with the observed value instead.
+            _bulkReadAckPointerKnownBad = YES;
+            ackError = [NSError errorWithDomain:KRWErrorDomain code:84
+                userInfo:@{NSLocalizedDescriptionKey:
+                    [NSString stringWithFormat:
+                        @"acknowledgement pointer field holds %@, wanted %@",
+                        Hex64(observedField), Hex64(primaryPointerField)]}];
+        }
+    } else {
         redirected = [self write64AtAddress:ackControl + 0x18
                                       value:primaryPointerField
                                       error:&ackError];
@@ -5987,15 +6102,34 @@ static void KSLideLogToContext(void *opaque, const char *message) {
             cause.localizedDescription ?: @"unknown"]
                          code:86 error:error];
     }
-    NSData *ackRearmed = HostStatisticsCacheCopy(
-        _profile->bulkReadAckFlavor, _profile->bulkReadAckCount, 1,
-        &hostReturn, &hostCount);
-    if (!ackRearmed ||
-        ackRearmed.length !=
-            (size_t)_profile->bulkReadAckCount * sizeof(uint32_t)) {
-        return [self fail:[NSString stringWithFormat:
-            @"bulk acknowledgement-cache refresh failed kr=0x%x count=%u",
-            hostReturn, hostCount] code:86 error:error];
+    NSData *ackRearmed = nil;
+    BOOL ackCopySafe = YES;
+    if (_bulkReadAckPointerKnownBad) {
+        // The redirect never landed. Re-probe the field after the restore
+        // attempt: the record may still point at NULL, and copying through it
+        // would fault inside vm_stats. Skip the refresh when it is not the
+        // original data pointer (or when the probe itself fails).
+        uint64_t field = 0;
+        NSError *fieldError = nil;
+        ackCopySafe = [self read64AtAddress:_bulkReadAckControl + 0x18
+                                      value:&field error:&fieldError] &&
+                      field == _bulkReadAckOriginalData;
+        [self emit:[NSString stringWithFormat:
+            @"KBULK ACK_TEARDOWN field=%@ wanted=%@ copy_safe=%d error=%@",
+            Hex64(field), Hex64(_bulkReadAckOriginalData), ackCopySafe,
+            fieldError.localizedDescription ?: @"none"]];
+    }
+    if (ackCopySafe) {
+        ackRearmed = HostStatisticsCacheCopy(
+            _profile->bulkReadAckFlavor, _profile->bulkReadAckCount, 1,
+            &hostReturn, &hostCount);
+        if (!ackRearmed ||
+            ackRearmed.length !=
+                (size_t)_profile->bulkReadAckCount * sizeof(uint32_t)) {
+            return [self fail:[NSString stringWithFormat:
+                @"bulk acknowledgement-cache refresh failed kr=0x%x count=%u",
+                hostReturn, hostCount] code:86 error:error];
+        }
     }
     [self releaseObservedLoadResult:ackCurrentResult
                               phase:@"ack-rearm-current"];
@@ -6043,6 +6177,7 @@ static void KSLideLogToContext(void *opaque, const char *message) {
     _bulkReadAckOriginalData = 0;
     _bulkReadAckCurrentData = 0;
     _bulkReadAckPointerUncertain = NO;
+    _bulkReadAckPointerKnownBad = NO;
     _bulkReadAckReady = NO;
     _bulkReadWindowCount = 0;
     _bulkReadPointerPollCount = 0;

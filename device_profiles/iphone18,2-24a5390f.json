@@ -44,15 +44,37 @@
     "ane_read_post_object_link_offset": "0x2700",
     "ane_zero_store": "0xfffffe0008d1bdf4",
     "ane_write_max_store": "0xfffffe0008d1be9c",
-    "ane_read_result_planes": [237, 238],
-    "ane_read_context_planes": [251, 252],
-    "zero_redirect_planes": [103, 104],
-    "zero_sink_planes": [105, 106],
-    "write_max_sink_planes": [93, 94],
+    "ane_read_result_planes": [
+      237,
+      238
+    ],
+    "ane_read_context_planes": [
+      251,
+      252
+    ],
+    "zero_redirect_planes": [
+      103,
+      104
+    ],
+    "zero_sink_planes": [
+      105,
+      106
+    ],
+    "write_max_sink_planes": [
+      93,
+      94
+    ],
     "hwx_cpu_subtype": 10,
     "hwx_cpu_subtype_source": "same A19 Pro H18 compiler target as the 24A446 exact artifact (GloFeatMatch-24A446-H18G.hwx)",
     "carrier_geometry": "structural match with 24A446 H18; post-object link and bind vector shifted -0x10",
-    "kernelcache_note": "byte-identical to kernelcache.release.iPhone18,1 for 24A5390f"
+    "kernelcache_note": "byte-identical to kernelcache.release.iPhone18,1 for 24A5390f",
+    "write_max_value_slot_mask": 7,
+    "write_max_value_slot_offsets": [
+      "0x6aa8",
+      "0x5cc8",
+      "0x4ca0"
+    ],
+    "write_max_note": "24A5390f/24A446 select different native procedures; seed all three value slots"
   },
   "runtime_validated": false,
   "templates_validated": false
