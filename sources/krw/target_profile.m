@@ -420,6 +420,11 @@ static const KRWTargetProfile kProfiles[] = {
         .zeroTemplateSHA256 =
             "c12e9328a4a7a0c16a402ad9a9706ba77c3a480853ebaab8f4db116c8747b83d",
         .zeroMapCount = 2,
+        // 24A5390f selects a different write_max native procedure than
+        // 24A446 for the same address/value shape. Seed all three procedure
+        // scalars so whichever procedure the ANE runtime reaches carries the
+        // requested value.
+        .maxWriteValueSlotMask = 7,
     },
     {
         // A20 Pro (iPhone19,2) on 27.0.1.  Every kernel address below comes

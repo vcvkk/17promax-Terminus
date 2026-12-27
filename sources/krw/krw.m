@@ -1368,6 +1368,9 @@ static void KSLideLogToContext(void *opaque, const char *message) {
             @"unsupported exact target %@/%@", machine, build]
                          code:11 error:error];
     }
+    if (_profile->maxWriteValueSlotMask != 0) {
+        _maxWriteValueSlotMask = _profile->maxWriteValueSlotMask;
+    }
     [self emit:[NSString stringWithFormat:@"TARGET %@",
         KRWTargetProfileName(_profile)]];
     if (![self loadTemplates:error]) return NO;
@@ -2010,7 +2013,8 @@ static void KSLideLogToContext(void *opaque, const char *message) {
         BOOL issued = [self bootstrapWrite64AtAddress:target
                                                 value:requested
                                                 error:error];
-        _maxWriteValueSlotMask = 1;
+        _maxWriteValueSlotMask = _profile->maxWriteValueSlotMask != 0 ?
+            _profile->maxWriteValueSlotMask : 1;
         BOOL read = issued &&
             [self bootstrapRead64AtAddress:target
                                      value:&observed

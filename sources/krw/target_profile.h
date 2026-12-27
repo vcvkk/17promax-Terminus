@@ -57,6 +57,9 @@ typedef struct {
     size_t zeroTemplateSize;
     const char *zeroTemplateSHA256;
     uint32_t zeroMapCount;
+    // Bitmask of write_max_template native-procedure value slots to seed.
+    // Zero keeps the historical slot-0-only behaviour.
+    uint32_t maxWriteValueSlotMask;
 } KRWTargetProfile;
 
 FOUNDATION_EXPORT const KRWTargetProfile *_Nullable
