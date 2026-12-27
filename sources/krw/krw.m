@@ -2586,8 +2586,17 @@ static void KSLideLogToContext(void *opaque, const char *message) {
     const NSUInteger valueSlotMask = _profile->zeroMapCount == 2 ?
         _maxWriteValueSlotMask : 1;
     for (NSUInteger i = 0; i < valueCount; ++i) {
-        if ((valueSlotMask & (1U << i)) == 0) continue;
         const NSUInteger low = kMaxWriteValueLowOffsets[i];
+        if ((valueSlotMask & (1U << i)) == 0) {
+            // The model buffer is reused across calls: a slot that is masked
+            // out on this call must not keep the value seeded by an earlier,
+            // wider mask.
+            if (_profile->zeroMapCount == 2) {
+                Write32(model, low, 0);
+                Write32(model, low + 8, 0);
+            }
+            continue;
+        }
         Write32(model, low, (uint32_t)value);
         Write32(model, low + 8, (uint32_t)(value >> 32));
     }
